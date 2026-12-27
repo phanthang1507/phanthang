@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quán cà phê demo</title>
+<meta name="claude:search" content="App đặt món bằng tiếng Việt cho một quán cà phê mẫu. Chọn món, đặt đơn, đánh dấu thanh toán thử và hoàn thành, xoá đơn, rồi chấm Đạt hoặc Lỗi trong danh sách nghiệm thu. Đơn hàng được lưu lại, giao diện gọn cho điện thoại.">
+<style>
+/* một cột cho điện thoại: ba tab Đặt món, Đơn hàng, Nghiệm thu */
+:root{--bg:#f4f6f5;--card:#fff;--fg:#17201d;--muted:#5d6a66;--line:#dbe2df;--accent:#0f766e;--on:#fff;--bad:#b42318;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1211;--card:#171d1b;--fg:#eef3f1;--muted:#9fada8;--line:#2b3431;--accent:#2dd4bf;--on:#062a26;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1211;--card:#171d1b;--fg:#eef3f1;--muted:#9fada8;--line:#2b3431;--accent:#2dd4bf;--on:#062a26;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 var(--font)}
+main{max-width:480px;margin:0 auto;padding:16px 16px 40px}
+h1{margin:0;font-size:22px}
+.muted{color:var(--muted);font-size:14px;margin:2px 0}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:14px 0}
+button{font:600 15px var(--font);padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+button[aria-pressed="true"],.primary{background:var(--accent);border-color:var(--accent);color:var(--on)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.qty{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.qty button{width:40px;padding:8px 0}
+input{width:100%;font:16px var(--font);padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);margin:4px 0 10px}
+#place{width:100%;padding:13px}
+.msg{min-height:22px;margin:8px 0;font-size:14px}
+.err{color:var(--bad)}
+.tag{font-size:13px;font-weight:600;color:var(--accent)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.actions .ok[aria-pressed="true"]{background:var(--accent)}
+.actions .no[aria-pressed="true"]{background:var(--bad);border-color:var(--bad);color:var(--bg)}
+</style>
+</head>
+<body>
+<main>
+<h1>Quán cà phê demo</h1>
+<p class="muted">Món và giá là dữ liệu mẫu. Thanh toán chỉ là thử, không trừ tiền.</p>
+<p class="msg" id="conn" role="status">Đang kết nối nơi lưu dữ liệu…</p>
+<nav>
+  <button type="button" data-tab="shop">Đặt món</button>
+  <button type="button" data-tab="orders">Đơn hàng</button>
+  <button type="button" data-tab="test">Nghiệm thu</button>
+</nav>
+
+<section id="shop">
+  <div id="menu"></div>
+  <div class="card">
+    <label for="name">Tên khách</label>
+    <input id="name" maxlength="40" autocomplete="off" placeholder="Ví dụ: Lan">
+    <div class="row"><span>Tổng tiền</span><strong id="total">0đ</strong></div>
+    <p class="msg" id="orderMsg" role="status"></p>
+    <button type="button" class="primary" id="place">Đặt hàng</button>
+  </div>
+</section>
+
+<section id="orders" hidden><div id="list"></div></section>
+
+<section id="test" hidden>
+  <p><strong id="score"></strong></p>
+  <div id="cases"></div>
+  <div class="card">
+    <strong>Phần nào thật, phần nào giả lập</strong>
+    <p class="muted">Thật: giao diện, kiểm tra dữ liệu nhập, lưu và đọc đơn hàng, đăng nhập bằng tài khoản Claude.</p>
+    <p class="muted">Giả lập: thanh toán.</p>
+    <p class="muted">Chưa có: gửi email, tìm kiếm, giám sát lỗi, máy chủ riêng. App chạy trên nền artifact của Claude, không dùng các công cụ trong sơ đồ.</p>
+  </div>
+</section>
+</main>
+
+<script>
+const MENU=[['cfsd','Cà phê sữa đá',29000],['bx','Bạc xỉu',32000],['td','Trà đào',35000],['bm','Bánh mì',25000]];
+const CASES=[
+  ['total','Tính tiền','Chọn 2 Cà phê sữa đá và 1 Bánh mì. Tổng phải là 83.000đ.'],
+  ['valid','Chặn đơn thiếu thông tin','Bấm Đặt hàng khi chưa chọn món, rồi khi chưa nhập tên. App phải báo lỗi.'],
+  ['place','Đặt hàng','Đặt một đơn. Đơn phải hiện ở tab Đơn hàng với đúng món và tổng tiền.'],
+  ['keep','Lưu dữ liệu','Đóng trang, mở lại. Đơn vẫn còn.'],
+  ['pay','Đổi trạng thái','Bấm Thanh toán thử, rồi Hoàn thành. Trạng thái đổi đúng.'],
+  ['del','Xoá đơn','Bấm Xoá, rồi Xoá thật. Đơn biến mất.']
+];
+const STATUS={new:'Mới',paid:'Đã thanh toán (thử)',done:'Hoàn thành'};
+const $=id=>document.getElementById(id);
+const money=n=>Number(n||0).toLocaleString('vi-VN')+'đ';
+const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n};
+
+let state={tab:'shop',cart:{},name:''};
+let db=null,orders=null,checks={},confirmId=null,busy=false;
+
+const total=()=>MENU.reduce((s,[id,,price])=>s+price*(state.cart[id]||0),0);
+const say=(text,bad)=>{$('orderMsg').textContent=text;$('orderMsg').classList.toggle('err',!!bad)};
+const fail=()=>{$('conn').hidden=false;$('conn').textContent='Chưa lưu được. Kiểm tra mạng rồi thử lại.';$('conn').className='msg err'};
+
+function renderTabs(){
+  for(const b of document.querySelectorAll('nav button')){
+    const on=b.dataset.tab===state.tab;
+    b.setAttribute('aria-pressed',on);$(b.dataset.tab).hidden=!on;
+  }
+}
+function renderMenu(){
+  $('menu').replaceChildren(...MENU.map(([id,label,price])=>{
+    const change=d=>{state.cart[id]=Math.max(0,Math.min(20,(state.cart[id]||0)+d));say('');renderMenu()};
+    return el('div',{className:'card row'},
+      el('div',{},el('div',{textContent:label}),el('div',{className:'muted',textContent:money(price)})),
+      el('div',{className:'qty'},
+        el('button',{type:'button',textContent:'−',ariaLabel:'Bớt '+label,onclick:()=>change(-1)}),
+        el('span',{textContent:state.cart[id]||0}),
+        el('button',{type:'button',textContent:'+',ariaLabel:'Thêm '+label,onclick:()=>change(1)})));
+  }));
+  $('total').textContent=money(total());
+}
+function renderOrders(){
+  const list=$('list');
+  if(!orders){list.replaceChildren(el('p',{className:'muted',textContent:db===false?'Không xem được đơn hàng ở chế độ này.':'Đang tải đơn hàng…'}));return}
+  if(!orders.length){list.replaceChildren(el('p',{className:'muted',textContent:'Chưa có đơn nào. Sang tab Đặt món để tạo đơn đầu tiên.'}));return}
+  list.replaceChildren(...orders.map(o=>{
+    const ref=db.collection('orders').doc(o.id);
+    const act=(label,fn,cls='')=>el('button',{type:'button',textContent:label,className:cls,onclick:fn});
+    const actions=el('div',{className:'actions'});
+    if(o.status==='new')actions.append(act('Thanh toán thử',()=>ref.update({status:'paid'}).catch(fail),'primary'));
+    if(o.status==='paid')actions.append(act('Hoàn thành',()=>ref.update({status:'done'}).catch(fail),'primary'));
+    actions.append(confirmId===o.id
+      ?act('Xoá thật',()=>{confirmId=null;ref.delete().catch(fail)})
+      :act('Xoá',()=>{confirmId=o.id;renderOrders()}));
+    const time=new Date(o.createdAt).toLocaleString('vi-VN',{hour:'2-digit',minute:'2-digit',day:'2-digit',month:'2-digit'});
+    return el('div',{className:'card'},
+      el('div',{className:'row'},el('strong',{textContent:String(o.name)}),el('span',{className:'tag',textContent:STATUS[o.status]||''})),
+      el('div',{textContent:String(o.summary)}),
+      el('div',{className:'row'},el('span',{className:'muted',textContent:time}),el('strong',{textContent:money(o.total)})),
+      actions);
+  }));
+}
+function renderCases(){
+  const vals=CASES.map(c=>checks[c[0]]);
+  $('score').textContent=`Đạt ${vals.filter(v=>v==='ok').length}/${CASES.length} · Lỗi ${vals.filter(v=>v==='no').length}`;
+  $('cases').replaceChildren(...CASES.map(([id,title,how])=>{
+    const mark=(value,label,cls)=>el('button',{type:'button',textContent:label,className:cls,ariaPressed:String(checks[id]===value),disabled:!db,
+      onclick:()=>db.collection('checks').doc(id).set({result:checks[id]===value?'':value}).catch(fail)});
+    return el('div',{className:'card'},el('strong',{textContent:title}),el('p',{className:'muted',textContent:how}),
+      el('div',{className:'actions'},mark('ok','Đạt','ok'),mark('no','Lỗi','no')));
+  }));
+}
+
+async function place(){
+  if(busy)return;
+  const items=MENU.filter(([id])=>state.cart[id]>0);
+  const name=state.name.trim();
+  if(!items.length)return say('Hãy chọn ít nhất một món.',true);
+  if(!name)return say('Hãy nhập tên khách.',true);
+  if(!db)return say('Chưa kết nối được nơi lưu dữ liệu nên chưa đặt được.',true);
+  busy=true;$('place').disabled=true;say('Đang lưu đơn…');
+  try{
+    await db.collection('orders').add({name,summary:items.map(([id,label])=>state.cart[id]+' × '+label).join(', '),total:total(),status:'new',createdAt:Date.now()});
+    state.cart={};state.name='';$('name').value='';renderMenu();
+    say('Đã đặt. Xem đơn ở tab Đơn hàng.');
+  }catch(e){say('Chưa đặt được. Thử lại sau ít giây.',true)}
+  busy=false;$('place').disabled=false;
+}
+
+async function connect(){
+  const timer=setTimeout(()=>{$('conn').textContent='Chưa tải được dữ liệu, vẫn đang thử…'},10000);
+  db=(await window.claude?.use?.('db'))??false;
+  if(!db){clearTimeout(timer);$('conn').textContent='Không lưu được dữ liệu ở chế độ này. Hãy mở bằng tài khoản Claude đã đăng nhập.';$('conn').className='msg err';renderOrders();return}
+  db.collection('orders').orderBy('createdAt','desc').limit(100).onSnapshot(s=>{
+    orders=s.docs.map(d=>({...d.data(),id:d.id}));
+    if(!s.metadata.fromCache){clearTimeout(timer);$('conn').hidden=true}
+    renderOrders();
+  },fail);
+  db.collection('checks').onSnapshot(s=>{
+    checks=Object.fromEntries(s.docs.map(d=>[d.id,d.data().result]));renderCases();
+  },fail);
+  renderCases();
+}
+
+function start(saved){
+  state={...state,...saved};
+  $('name').value=state.name;
+  $('name').oninput=e=>{state.name=e.target.value;say('')};
+  $('place').onclick=place;
+  for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{state.tab=b.dataset.tab;confirmId=null;renderTabs();renderOrders()};
+  renderTabs();renderMenu();renderOrders();renderCases();
+  connect();
+}
+window.claude?.hot?.snapshot(()=>state);
+window.claude?.hot?.ready?window.claude.hot.ready(start):start(window.claude?.hot?.data??{});
+</script>
+</body>
+</html>
